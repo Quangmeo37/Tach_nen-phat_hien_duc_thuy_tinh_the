@@ -1,0 +1,281 @@
+"""
+BÀI TẬP LỚN: TÁCH NỀN VÀ PHÁT HIỆN VẬT THỂ TRONG ẢNH ĐỤC THỦY TINH THỂ
+Nhóm 1 - Môn Xử Lý Ảnh
+"""
+
+import cv2
+import numpy as np
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from PIL import Image, ImageTk
+import os
+
+class CataractSegmentationApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Tách Nền & Phát Hiện Vật Thể - Đục Thủy Tinh Thể")
+        self.root.geometry("1400x800")
+        
+        self.original_image = None
+        self.processed_image = None
+        self.result_images = {}
+        
+        self.setup_ui()
+    
+    def setup_ui(self):
+        # Header
+        header = tk.Label(self.root, text="TÁCH NỀN VÀ PHÁT HIỆN VẬT THỂ - ẢNH ĐỤC THỦY TINH THỂ",
+                         font=("Arial", 16, "bold"), bg="#2c3e50", fg="white", pady=10)
+        header.pack(fill=tk.X)
+        
+        # Control Panel
+        control_frame = tk.Frame(self.root, bg="#ecf0f1", pady=10)
+        control_frame.pack(fill=tk.X)
+        
+        tk.Button(control_frame, text="📁 Chọn Ảnh", command=self.load_image,
+                 font=("Arial", 11), bg="#3498db", fg="white", padx=20, pady=8).pack(side=tk.LEFT, padx=10)
+        
+        tk.Button(control_frame, text="🔧 Tiền Xử Lý", command=self.preprocess_image,
+                 font=("Arial", 11), bg="#27ae60", fg="white", padx=20, pady=8).pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(control_frame, text="✂️ Tách Nền (GrabCut)", command=self.remove_background,
+                 font=("Arial", 11), bg="#e74c3c", fg="white", padx=20, pady=8).pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(control_frame, text="🔍 Phát Hiện Vật Thể", command=self.detect_object,
+                 font=("Arial", 11), bg="#9b59b6", fg="white", padx=20, pady=8).pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(control_frame, text="💾 Lưu Kết Quả", command=self.save_results,
+                 font=("Arial", 11), bg="#f39c12", fg="white", padx=20, pady=8).pack(side=tk.LEFT, padx=5)
+        
+        # Image Display Area
+        display_frame = tk.Frame(self.root)
+        display_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # Original Image
+        original_frame = tk.LabelFrame(display_frame, text="Ảnh Gốc", font=("Arial", 10, "bold"))
+        original_frame.grid(row=0, column=0, padx=5, pady=5, sticky="nsew")
+        self.original_label = tk.Label(original_frame, bg="gray")
+        self.original_label.pack(padx=5, pady=5)
+        
+        # Preprocessed Image
+        preprocess_frame = tk.LabelFrame(display_frame, text="Tiền Xử Lý", font=("Arial", 10, "bold"))
+        preprocess_frame.grid(row=0, column=1, padx=5, pady=5, sticky="nsew")
+        self.preprocess_label = tk.Label(preprocess_frame, bg="gray")
+        self.preprocess_label.pack(padx=5, pady=5)
+        
+        # Background Removed
+        background_frame = tk.LabelFrame(display_frame, text="Tách Nền", font=("Arial", 10, "bold"))
+        background_frame.grid(row=1, column=0, padx=5, pady=5, sticky="nsew")
+        self.background_label = tk.Label(background_frame, bg="gray")
+        self.background_label.pack(padx=5, pady=5)
+        
+        # Object Detection
+        detection_frame = tk.LabelFrame(display_frame, text="Phát Hiện Vật Thể", font=("Arial", 10, "bold"))
+        detection_frame.grid(row=1, column=1, padx=5, pady=5, sticky="nsew")
+        self.detection_label = tk.Label(detection_frame, bg="gray")
+        self.detection_label.pack(padx=5, pady=5)
+        
+        display_frame.grid_columnconfigure(0, weight=1)
+        display_frame.grid_columnconfigure(1, weight=1)
+        display_frame.grid_rowconfigure(0, weight=1)
+        display_frame.grid_rowconfigure(1, weight=1)
+        
+        # Status Bar
+        self.status_var = tk.StringVar()
+        self.status_var.set("Sẵn sàng. Vui lòng chọn ảnh để bắt đầu.")
+        status_bar = tk.Label(self.root, textvariable=self.status_var, 
+                             bd=1, relief=tk.SUNKEN, anchor=tk.W, font=("Arial", 9))
+        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+    
+    def load_image(self):
+        """Tải ảnh từ file"""
+        file_path = filedialog.askopenfilename(
+            title="Chọn ảnh đục thủy tinh thể",
+            filetypes=[("Image files", "*.jpg *.jpeg *.png *.bmp"), ("All files", "*.*")]
+        )
+        
+        if file_path:
+            self.original_image = cv2.imread(file_path)
+            if self.original_image is None:
+                messagebox.showerror("Lỗi", "Không thể đọc ảnh!")
+                return
+            
+            # Resize nếu ảnh quá lớn
+            max_size = 500
+            h, w = self.original_image.shape[:2]
+            if max(h, w) > max_size:
+                scale = max_size / max(h, w)
+                self.original_image = cv2.resize(self.original_image, 
+                                                (int(w*scale), int(h*scale)))
+            
+            self.display_image(self.original_image, self.original_label)
+            self.status_var.set(f"Đã tải ảnh: {os.path.basename(file_path)}")
+            
+            # Reset processed images
+            self.result_images = {"original": self.original_image.copy()}
+    
+    def preprocess_image(self):
+        """Tiền xử lý ảnh: làm mịn, tăng tương phản, cân bằng sáng"""
+        if self.original_image is None:
+            messagebox.showwarning("Cảnh báo", "Vui lòng chọn ảnh trước!")
+            return
+        
+        img = self.original_image.copy()
+        
+        # 1. Làm mịn bằng Bilateral Filter (giữ biên)
+        img = cv2.bilateralFilter(img, 9, 75, 75)
+        
+        # 2. Chuyển sang LAB để cân bằng sáng
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        
+        # CLAHE - Cân bằng histogram thích nghi
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
+        l = clahe.apply(l)
+        
+        # Ghép lại
+        lab = cv2.merge([l, a, b])
+        img = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+        
+        # 3. Tăng độ nét
+        kernel = np.array([[-1,-1,-1],
+                          [-1, 9,-1],
+                          [-1,-1,-1]])
+        img = cv2.filter2D(img, -1, kernel)
+        
+        self.processed_image = img
+        self.result_images["preprocessed"] = img.copy()
+        self.display_image(img, self.preprocess_label)
+        self.status_var.set("✓ Hoàn thành tiền xử lý (Bilateral Filter + CLAHE + Sharpening)")
+    
+    def remove_background(self):
+        """Tách nền bằng GrabCut"""
+        if self.processed_image is None:
+            if self.original_image is None:
+                messagebox.showwarning("Cảnh báo", "Vui lòng chọn ảnh trước!")
+                return
+            self.preprocess_image()
+        
+        img = self.processed_image.copy()
+        mask = np.zeros(img.shape[:2], np.uint8)
+        
+        # Tạo background và foreground models
+        bgdModel = np.zeros((1, 65), np.float64)
+        fgdModel = np.zeros((1, 65), np.float64)
+        
+        # Định nghĩa ROI (vùng chứa vật thể)
+        # Giả sử vật thể ở trung tâm, chiếm 70% ảnh
+        h, w = img.shape[:2]
+        margin_x = int(w * 0.15)
+        margin_y = int(h * 0.15)
+        rect = (margin_x, margin_y, w - 2*margin_x, h - 2*margin_y)
+        
+        # Áp dụng GrabCut
+        cv2.grabCut(img, mask, rect, bgdModel, fgdModel, 5, cv2.GC_INIT_WITH_RECT)
+        
+        # Tạo mask nhị phân
+        mask2 = np.where((mask == 2) | (mask == 0), 0, 1).astype('uint8')
+        
+        # Morphology để làm mịn mask
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        mask2 = cv2.morphologyEx(mask2, cv2.MORPH_CLOSE, kernel)
+        mask2 = cv2.morphologyEx(mask2, cv2.MORPH_OPEN, kernel)
+        
+        # Áp dụng mask lên ảnh
+        result = img * mask2[:, :, np.newaxis]
+        
+        # Tạo nền trắng
+        white_bg = np.ones_like(img) * 255
+        result_white_bg = white_bg * (1 - mask2[:, :, np.newaxis]) + result
+        
+        self.result_images["background_removed"] = result_white_bg.copy()
+        self.result_images["mask"] = mask2 * 255
+        self.display_image(result_white_bg, self.background_label)
+        self.status_var.set("✓ Đã tách nền bằng GrabCut (5 iterations)")
+    
+    def detect_object(self):
+        """Phát hiện vật thể bằng Canny + Contour"""
+        if "background_removed" not in self.result_images:
+            messagebox.showwarning("Cảnh báo", "Vui lòng tách nền trước!")
+            return
+        
+        img = self.processed_image.copy()
+        mask = self.result_images["mask"]
+        
+        # 1. Canny Edge Detection
+        edges = cv2.Canny(mask, 50, 150)
+        
+        # 2. Tìm contours
+        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        
+        # 3. Vẽ bounding box cho contour lớn nhất
+        result = img.copy()
+        if contours:
+            # Lấy contour lớn nhất
+            largest_contour = max(contours, key=cv2.contourArea)
+            
+            # Vẽ contour
+            cv2.drawContours(result, [largest_contour], -1, (0, 255, 0), 2)
+            
+            # Vẽ bounding box
+            x, y, w, h = cv2.boundingRect(largest_contour)
+            cv2.rectangle(result, (x, y), (x+w, y+h), (255, 0, 0), 3)
+            
+            # Tính diện tích
+            area = cv2.contourArea(largest_contour)
+            perimeter = cv2.arcLength(largest_contour, True)
+            
+            # Hiển thị thông tin
+            cv2.putText(result, f"Area: {int(area)} px", (10, 30),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
+            cv2.putText(result, f"Perimeter: {int(perimeter)} px", (10, 60),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 0, 0), 2)
+            
+            self.result_images["detected"] = result.copy()
+            self.display_image(result, self.detection_label)
+            self.status_var.set(f"✓ Phát hiện vật thể - Diện tích: {int(area)} px, Chu vi: {int(perimeter)} px")
+        else:
+            messagebox.showinfo("Thông báo", "Không tìm thấy vật thể!")
+    
+    def save_results(self):
+        """Lưu tất cả kết quả"""
+        if not self.result_images:
+            messagebox.showwarning("Cảnh báo", "Chưa có kết quả để lưu!")
+            return
+        
+        save_dir = filedialog.askdirectory(title="Chọn thư mục lưu kết quả")
+        if save_dir:
+            saved_count = 0
+            for name, img in self.result_images.items():
+                file_path = os.path.join(save_dir, f"{name}.png")
+                cv2.imwrite(file_path, img)
+                saved_count += 1
+            
+            messagebox.showinfo("Thành công", 
+                               f"Đã lưu {saved_count} ảnh vào:\n{save_dir}")
+            self.status_var.set(f"✓ Đã lưu {saved_count} ảnh kết quả")
+    
+    def display_image(self, img, label):
+        """Hiển thị ảnh lên label"""
+        # Resize để fit vào label
+        max_size = 400
+        h, w = img.shape[:2]
+        if max(h, w) > max_size:
+            scale = max_size / max(h, w)
+            img = cv2.resize(img, (int(w*scale), int(h*scale)))
+        
+        # Convert BGR to RGB
+        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        img_pil = Image.fromarray(img_rgb)
+        img_tk = ImageTk.PhotoImage(img_pil)
+        
+        label.config(image=img_tk)
+        label.image = img_tk  # Giữ reference
+
+def main():
+    root = tk.Tk()
+    app = CataractSegmentationApp(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()
